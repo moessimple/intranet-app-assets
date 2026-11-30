@@ -87,6 +87,7 @@ class IntranetAppAssets implements IntranetAppInterface, ProvidesBackgroundActiv
                 appName: self::app_name(),
                 description: 'Erinnerungen vor und nach dem geplanten Rückgabe-Termin.',
                 mandatory: true,
+                requiredChannels: ['mail'],
             ),
         ];
     }
