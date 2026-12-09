@@ -126,17 +126,50 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
 
     public function updatedSearch(): void
     {
-        $this->resetPage();
+        $this->applyFilterChange();
     }
 
     public function updatedTypeIds(): void
     {
-        $this->resetPage();
+        $this->applyFilterChange();
     }
 
     public function updatedStatusFilter(): void
     {
+        $this->applyFilterChange();
+    }
+
+    /**
+     * Nach Suche oder Filterwechsel wird die Auswahl aufgehoben. Sonst bliebe sie für Assets bestehen,
+     * die nicht mehr sichtbar sind, und eine Sammelaktion träfe Einträge außerhalb der Anzeige.
+     */
+    private function applyFilterChange(): void
+    {
         $this->resetPage();
+        $this->deselectAll();
+    }
+
+    private function deselectAll(): void
+    {
+        $this->selectedAssetIds = [];
+        $this->selectPage = false;
+        Session::forget(self::SELECTION_SESSION_KEY);
+    }
+
+    /**
+     * Shift-Klick: wählt alle Zeilen zwischen zwei Checkboxen der aktuellen Seite aus oder ab.
+     *
+     * @param  list<int|string>  $ids
+     */
+    public function selectRange(array $ids, bool $checked): void
+    {
+        $rangeIds = array_values(array_intersect($this->sanitizeIds($ids), $this->currentPageBulkSelectableAssetIds()));
+
+        $this->selectedAssetIds = $checked
+            ? $this->sanitizeIds([...$this->selectedAssetIds, ...$rangeIds])
+            : array_values(array_diff($this->selectedAssetIds, $rangeIds));
+        Session::put(self::SELECTION_SESSION_KEY, $this->selectedAssetIds);
+        $this->selectPage = $this->areAllCurrentPageSelected();
     }
 
     public function updatedSelectedAssetIds(): void
@@ -163,9 +196,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
 
     public function clearSelection(): void
     {
-        $this->selectedAssetIds = [];
-        $this->selectPage = false;
-        Session::forget(self::SELECTION_SESSION_KEY);
+        $this->deselectAll();
         $this->js("document.querySelector('.hwk-std input[aria-label=\"Assets durchsuchen\"]')?.focus()");
     }
 
@@ -211,13 +242,13 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
     public function showStatus(string $status): void
     {
         $this->statusFilter = array_key_exists($status, $this->statusLabels()) ? $status : '';
-        $this->resetPage();
+        $this->applyFilterChange();
     }
 
     public function removeType(int $typeId): void
     {
         $this->typeIds = array_values(array_filter($this->typeIds, fn (int|string $id): bool => (int) $id !== $typeId));
-        $this->resetPage();
+        $this->applyFilterChange();
     }
 
     public function resetFilters(): void
@@ -225,7 +256,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         $this->search = '';
         $this->typeIds = [];
         $this->statusFilter = '';
-        $this->resetPage();
+        $this->applyFilterChange();
     }
 
     /**
@@ -822,9 +853,9 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
             .dark .hwk-std .glass-card [data-flux-columns],
             .dark .hwk-std .glass-card [data-flux-column] { background-color: #04214e !important; }
             .hwk-std .glass-card [data-flux-row][data-selected],
-            .hwk-std .glass-card [data-flux-row][data-selected] > td[data-sticky] { background-color: #e5f0fc !important; }
+            .hwk-std .glass-card [data-flux-row][data-selected] > :is(td, th)[data-sticky] { background-color: #e5f0fc !important; }
             .dark .hwk-std .glass-card [data-flux-row][data-selected],
-            .dark .hwk-std .glass-card [data-flux-row][data-selected] > td[data-sticky] { background-color: #12407f !important; }
+            .dark .hwk-std .glass-card [data-flux-row][data-selected] > :is(td, th)[data-sticky] { background-color: #12407f !important; }
         }
         .hwk-std [data-flux-column],
         .hwk-std [data-flux-column] [data-flux-table-sortable] div { color: #073070 !important; border-bottom-color: transparent !important; font-weight: 600; }
@@ -836,18 +867,18 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         .dark .hwk-std [data-flux-row]:hover .hwk-sub { color: rgb(255 255 255 / 0.85); }
         /* Flux-Zusammenfassung ist unübersetzt („Showing … results“) und doppelt die deutsche Zeile links. */
         .hwk-std [data-flux-pagination] > div:first-child { display: none; }
-        .hwk-std [data-flux-row] > td[data-sticky] { background-color: #ffffff; }
-        .dark .hwk-std [data-flux-row] > td[data-sticky] { background-color: #073070; }
-        .hwk-std [data-flux-row]:hover > td[data-sticky] { background-color: #cfe3f2; }
-        .dark .hwk-std [data-flux-row]:hover > td[data-sticky] { background-color: #456494; }
+        .hwk-std [data-flux-row] > :is(td, th)[data-sticky] { background-color: #ffffff; }
+        .dark .hwk-std [data-flux-row] > :is(td, th)[data-sticky] { background-color: #073070; }
+        .hwk-std [data-flux-row]:hover > :is(td, th)[data-sticky] { background-color: #cfe3f2; }
+        .dark .hwk-std [data-flux-row]:hover > :is(td, th)[data-sticky] { background-color: #456494; }
         .hwk-std .is-compact [data-flux-cell] { padding-block: 0.375rem !important; }
         .hwk-std .hwk-num { font-variant-numeric: tabular-nums; }
         /* Spalten nach Inhalt breit, nicht gleichmäßig verteilt (Flux setzt table-fixed). */
         .hwk-std [data-flux-table] { table-layout: auto; }
         /* Fixierte Aktionsspalte immer sichtbar abgetrennt, auch ohne Scrollen. */
-        .hwk-std [data-flux-row] > td[data-sticky]:last-child,
+        .hwk-std [data-flux-row] > :is(td, th)[data-sticky]:last-child,
         .hwk-std [data-flux-column]:last-child { box-shadow: -1px 0 0 #d0e3f9; }
-        .dark .hwk-std [data-flux-row] > td[data-sticky]:last-child,
+        .dark .hwk-std [data-flux-row] > :is(td, th)[data-sticky]:last-child,
         .dark .hwk-std [data-flux-column]:last-child { box-shadow: -1px 0 0 rgb(255 255 255 / 0.15); }
         /* Leiste für Mehrfachaktionen: hell in beiden Modi, damit sie sich von der Karte abhebt. */
         .hwk-std .hwk-bulkbar { background-color: #e5f0fc; color: #073070; }
@@ -1056,8 +1087,26 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                 @endif
             @else
                 {{-- Ab 640px: Tabelle. Klick in eine Zeile folgt dem Link mit data-primary-link, außer auf Bedienelementen oder beim Markieren von Text. --}}
+                {{-- Shift-Klick auf eine Checkbox wählt alle Zeilen seit dem letzten Klick aus oder ab (wie Polaris). Läuft in der Capture-Phase, damit Flux die angeklickte Checkbox nicht zusätzlich umschaltet. --}}
                 <div
                     class="hidden sm:block"
+                    x-data="{ lastSelectionId: null }"
+                    x-on:mousedown="if ($event.shiftKey && $event.target.closest('tbody [data-row-click-ignore]')) $event.preventDefault()"
+                    x-on:click.capture="
+                        const checkbox = $event.target.closest('tbody [data-flux-checkbox]') ?? $event.target.closest('tbody [data-row-click-ignore]')?.querySelector('[data-flux-checkbox]');
+                        if (! checkbox) return;
+                        const id = checkbox.getAttribute('value');
+                        const boxes = [...$el.querySelectorAll('tbody [data-flux-checkbox]')];
+                        const from = boxes.findIndex((box) => box.getAttribute('value') === lastSelectionId);
+                        if ($event.shiftKey && from !== -1 && lastSelectionId !== id) {
+                            $event.preventDefault();
+                            $event.stopPropagation();
+                            const to = boxes.indexOf(checkbox);
+                            const ids = boxes.slice(Math.min(from, to), Math.max(from, to) + 1).map((box) => box.getAttribute('value'));
+                            $wire.selectRange(ids, checkbox.getAttribute('aria-checked') !== 'true');
+                        }
+                        lastSelectionId = id;
+                    "
                     x-on:click="
                         if ($event.target.closest('a, button, input, label, [data-flux-checkbox], [data-flux-dropdown], [data-flux-menu], [data-row-click-ignore]')) return;
                         if (window.getSelection().toString() !== '') return;
@@ -1122,7 +1171,8 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                                 $locationValue = AssetLocationDisplayResolver::resolve($asset)['value'];
                             @endphp
                             <flux:table.row :key="$asset->id" :data-selected="$isSelected ? 'true' : null">
-                                <flux:table.cell sticky data-sticky class="whitespace-normal">
+                                {{-- Zeilenkopf: Flux rendert Zellen nur als <td>. Als <th scope="row"> liest ein Screenreader den Gerätenamen bei jeder Zelle der Zeile mit. Klassen entsprechen flux:table.cell sticky. --}}
+                                <th scope="row" data-flux-cell data-sticky class="[:where(&)]:py-3 [:where(&)]:px-3 first:ps-0 text-start text-sm font-normal text-zinc-500 dark:text-zinc-300 z-10 first:sticky first:left-0 first:after:w-8 first:after:absolute first:after:inset-y-0 first:after:right-0 first:after:translate-x-full first:after:pointer-events-none in-data-scrolled-right:first:after:inset-shadow-[8px_0px_8px_-8px_rgba(0,0,0,0.05)] not-in-[tr:first-child]:border-t border-zinc-800/10 dark:border-white/20 whitespace-normal">
                                     <div class="flex items-start gap-3">
                                         {{-- Trefferfläche größer als die Checkbox: ein Klick knapp daneben wählt aus, statt die Detailseite zu öffnen. --}}
                                         <div
@@ -1143,7 +1193,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                                             </p>
                                         </div>
                                     </div>
-                                </flux:table.cell>
+                                </th>
                                 <flux:table.cell>
                                     <div class="flex flex-wrap gap-1">
                                         @foreach($statusBadgesFor($asset) as [$badgeLabel, $badgeTone])<span class="{{ $statusBadge }} {{ $badgeTone }}">{{ $badgeLabel }}</span>@endforeach
