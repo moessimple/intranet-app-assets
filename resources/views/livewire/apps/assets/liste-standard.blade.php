@@ -28,7 +28,11 @@ use Maatwebsite\Excel\Facades\Excel;
 new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)')] class extends Component
 {
     use SortsAssetTable;
-    use WithPagination;
+    use WithPagination {
+        gotoPage as private gotoPageWithoutFocus;
+        nextPage as private nextPageWithoutFocus;
+        previousPage as private previousPageWithoutFocus;
+    }
 
     #[Url(as: 'q')]
     public string $search = '';
@@ -191,6 +195,33 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
     public function updatedPage(): void
     {
         $this->selectPage = $this->areAllCurrentPageSelected();
+    }
+
+    /*
+     * Nur Klicks in der Seitennavigation setzen den Fokus an den Anfang der Ergebnisse.
+     * updatedPage() läuft auch bei resetPage() nach Suche, Filter oder Sortierung und würde
+     * den Fokus dort aus dem Eingabefeld ziehen.
+     */
+    public function gotoPage(int|string $page, string $pageName = 'page'): void
+    {
+        $this->gotoPageWithoutFocus($page, $pageName);
+        $this->focusResults();
+    }
+
+    public function nextPage(string $pageName = 'page'): void
+    {
+        $this->nextPageWithoutFocus($pageName);
+        $this->focusResults();
+    }
+
+    public function previousPage(string $pageName = 'page'): void
+    {
+        $this->previousPageWithoutFocus($pageName);
+        $this->focusResults();
+    }
+
+    private function focusResults(): void
+    {
         $this->js("document.getElementById('hwk-results')?.focus()");
     }
 
