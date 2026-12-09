@@ -91,8 +91,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
     }
 
     /**
-     * Felder für das Sortiermenü. Es macht Spalten sortierbar, die gerade ausgeblendet sind,
-     * und ist die einzige Sortierung in der Mobilliste.
+     * Felder für das Sortiermenü der Mobilliste. Dort gibt es keine Spaltenköpfe, das Menü ist die einzige Sortierung.
      *
      * @return array<string, string>
      */
@@ -973,6 +972,11 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
             .hwk-std .glass-card [data-flux-column] { background-color: #d0e3f9 !important; }
             .dark .hwk-std .glass-card [data-flux-columns],
             .dark .hwk-std .glass-card [data-flux-column] { background-color: #04214e !important; }
+            /* Zeilen deckend wie die fixierten Spalten. Mit Restdeckkraft der Glaskarte hätten fixierte und freie Zellen beim Hover zwei Töne. */
+            .hwk-std .glass-card [data-flux-row] { background-color: #ffffff !important; }
+            .hwk-std .glass-card [data-flux-row]:hover { background-color: #cfe3f8 !important; }
+            .dark .hwk-std .glass-card [data-flux-row] { background-color: #073070 !important; }
+            .dark .hwk-std .glass-card [data-flux-row]:hover { background-color: #456494 !important; }
             .hwk-std .glass-card [data-flux-row][data-selected],
             .hwk-std .glass-card [data-flux-row][data-selected] > :is(td, th)[data-sticky] { background-color: #e5f0fc !important; }
             .dark .hwk-std .glass-card [data-flux-row][data-selected],
@@ -990,7 +994,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         .hwk-std [data-flux-pagination] > div:first-child { display: none; }
         .hwk-std [data-flux-row] > :is(td, th)[data-sticky] { background-color: #ffffff; }
         .dark .hwk-std [data-flux-row] > :is(td, th)[data-sticky] { background-color: #073070; }
-        .hwk-std [data-flux-row]:hover > :is(td, th)[data-sticky] { background-color: #cfe3f2; }
+        .hwk-std [data-flux-row]:hover > :is(td, th)[data-sticky] { background-color: #cfe3f8; }
         .dark .hwk-std [data-flux-row]:hover > :is(td, th)[data-sticky] { background-color: #456494; }
         .hwk-std .is-compact [data-flux-cell] { padding-block: 0.375rem !important; }
         .hwk-std .hwk-num { font-variant-numeric: tabular-nums; }
@@ -1001,6 +1005,13 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         .hwk-std [data-flux-column]:last-child { box-shadow: -1px 0 0 #d0e3f9; }
         .dark .hwk-std [data-flux-row] > :is(td, th)[data-sticky]:last-child,
         .dark .hwk-std [data-flux-column]:last-child { box-shadow: -1px 0 0 rgb(255 255 255 / 0.15); }
+        /* Safari schneidet den Scrollbereich oben nicht ab: Zeilen ragen sonst in den Abstand unter der Werkzeugleiste. */
+        .hwk-std ui-table-scroll-area { clip-path: inset(0); }
+        /* Fixierte erste Spalte trennt dieselbe Linie, sobald Inhalt darunter liegt. Sonst wirken angeschnittene Badges wie durchscheinend. */
+        .hwk-std [data-scrolled-right] [data-flux-row] > :is(td, th)[data-sticky]:first-child,
+        .hwk-std [data-scrolled-right] [data-flux-column]:first-child { box-shadow: 1px 0 0 #d0e3f9; }
+        .dark .hwk-std [data-scrolled-right] [data-flux-row] > :is(td, th)[data-sticky]:first-child,
+        .dark .hwk-std [data-scrolled-right] [data-flux-column]:first-child { box-shadow: 1px 0 0 rgb(255 255 255 / 0.15); }
         /* Leiste für Mehrfachaktionen: hell in beiden Modi, damit sie sich von der Karte abhebt. */
         .hwk-std .hwk-bulkbar { background-color: #e5f0fc; color: #073070; }
         .hwk-std .hwk-bulkbar .hwk-bb-primary { background-color: #073070; color: #ffffff; border-color: #073070; }
@@ -1104,7 +1115,8 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                         @endforeach
                     </flux:select>
                 </div>
-                <flux:dropdown position="bottom" align="start">
+                {{-- Nur in der Mobilliste. In der Tabelle sortieren die Spaltenköpfe. --}}
+                <flux:dropdown position="bottom" align="start" class="sm:hidden">
                     <flux:button icon="arrows-up-down" icon:trailing="chevron-down" aria-label="Sortierung: {{ $this->sortOptions()[$this->activeSortColumn()] ?? '' }}, {{ $this->activeSortDirection() === 'asc' ? 'aufsteigend' : 'absteigend' }}">
                         <span class="inline-flex items-center gap-1 whitespace-nowrap">{{ $this->sortOptions()[$this->activeSortColumn()] ?? 'Sortieren' }}<flux:icon :icon="$this->activeSortDirection() === 'asc' ? 'arrow-up' : 'arrow-down'" variant="micro" /></span>
                     </flux:button>
