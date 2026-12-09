@@ -17,6 +17,7 @@ final class AssetShowBackOrigin
         'meine-assets' => ['route' => 'apps.assets.meine-assets', 'label' => 'Meine Assets', 'manage' => false],
         'index' => ['route' => 'apps.assets.index', 'label' => 'Übersicht', 'manage' => false],
         'liste' => ['route' => 'apps.assets.liste', 'label' => 'Alle Assets', 'manage' => true],
+        'liste-standard' => ['route' => 'apps.assets.liste-standard', 'label' => 'Alle Assets', 'manage' => true],
         'itexiageraete' => ['route' => 'apps.assets.itexiageraete', 'label' => 'Itexia-Geräte', 'manage' => true],
         'mobilgeraete' => ['route' => 'apps.assets.mobilgeraete', 'label' => 'Mobilgeräte', 'manage' => true],
         'domaenengeraete' => ['route' => 'apps.assets.domaenengeraete', 'label' => 'Domänengeräte', 'manage' => true],

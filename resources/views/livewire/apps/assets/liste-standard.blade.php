@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Session as SessionAttribute;
 use Livewire\Attributes\Title;
 use Livewire\Attributes\Url;
@@ -174,13 +175,20 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
             : array_values(array_diff($this->selectedAssetIds, $rangeIds));
         Session::put(self::SELECTION_SESSION_KEY, $this->selectedAssetIds);
         $this->selectPage = $this->areAllCurrentPageSelected();
+        $this->skipRender();
     }
 
+    /*
+     * Auswahländerungen rendern die Seite nicht neu: Bulk-Leiste, Zähler und Zeilenmarkierung lesen
+     * $wire.selectedAssetIds im Browser. Ein Neurendern schickte bei 25 Zeilen rund 700 KB pro Klick.
+     * Der Server bleibt Quelle der Wahrheit: Er behält nur auswählbare Assets und speichert die Auswahl.
+     */
     public function updatedSelectedAssetIds(): void
     {
-        $this->selectedAssetIds = $this->sanitizeIds($this->selectedAssetIds);
+        $this->selectedAssetIds = $this->bulkEligibleIds($this->sanitizeIds($this->selectedAssetIds));
         Session::put(self::SELECTION_SESSION_KEY, $this->selectedAssetIds);
         $this->selectPage = $this->areAllCurrentPageSelected();
+        $this->skipRender();
     }
 
     public function updatedSelectPage(bool $checked): void
@@ -190,6 +198,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
             ? $this->sanitizeIds([...$this->selectedAssetIds, ...$pageIds])
             : array_values(array_diff($this->selectedAssetIds, $pageIds));
         Session::put(self::SELECTION_SESSION_KEY, $this->selectedAssetIds);
+        $this->skipRender();
     }
 
     public function updatedPage(): void
@@ -228,7 +237,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
     public function clearSelection(): void
     {
         $this->deselectAll();
-        $this->js("document.querySelector('.hwk-std input[aria-label=\"Assets durchsuchen\"]')?.focus()");
+        $this->skipRender();
     }
 
     /**
@@ -652,6 +661,19 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
      */
     public function getExportColumns(): array
     {
+        $assetIdSet = static fn (\Illuminate\Support\Collection $ids): \Illuminate\Support\Collection => $ids
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->filter()
+            ->flip();
+        $openHandoverAssetIds = $assetIdSet(Handover::query()->open()->pluck('asset_id'));
+        $rejectedHandoverAssetIds = $assetIdSet(Handover::query()->rejectedPendingAdmin()->pluck('asset_id'));
+        $pendingReturnAssetIds = $assetIdSet(AssetReturn::query()
+            ->open()
+            ->whereHas('handover', fn ($q) => $q->whereNull('superseded_at'))
+            ->with('handover:id,asset_id')
+            ->get()
+            ->pluck('handover.asset_id'));
+
         return [
             ['heading' => 'Modell / Name', 'value' => fn (Asset $a) => $a->display_name.($a->itexia_id ? ' ('.$a->itexia_id.')' : '')],
             ['heading' => 'Modell', 'value' => fn (Asset $a) => $a->model],
@@ -660,30 +682,71 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
             ['heading' => 'Hersteller', 'value' => fn (Asset $a) => $a->vendor?->name ?? '—'],
             ['heading' => 'Besitzer', 'value' => fn (Asset $a) => $a->owner?->name ?? '—'],
             ['heading' => 'Standort', 'value' => fn (Asset $a) => AssetLocationDisplayResolver::resolve($a)['value'] ?? '—'],
-            ['heading' => 'Status', 'value' => function (Asset $a) {
-                $status = [];
-                if ($a->is_missing) {
-                    $status[] = 'Vermisst';
-                }
-                if ($a->is_clarification) {
-                    $status[] = 'In Klärung';
-                }
-                if ($a->is_in_stock) {
-                    $status[] = 'Auf Lager';
-                } elseif ($a->user_id === null) {
-                    $status[] = 'Gemeinschaftsgerät';
-                }
-                if ($a->configmgrSerialMismatches()) {
-                    $status[] = 'SN weicht ab';
-                }
-                if ($status === []) {
-                    $status[] = 'OK';
-                }
-
-                return implode(', ', $status);
-            }],
+            ['heading' => 'Status', 'value' => fn (Asset $a): string => implode(', ', $this->statusLabelsFor(
+                $a,
+                hasOpenHandover: $openHandoverAssetIds->has($a->id),
+                hasRejectedHandover: $rejectedHandoverAssetIds->has($a->id),
+                hasPendingReturn: $pendingReturnAssetIds->has($a->id),
+            ))],
             ['heading' => 'Angelegt', 'value' => fn (Asset $a) => $a->created_at?->timezone((string) config('app.timezone'))->format('d.m.Y H:i') ?? '—'],
         ];
+    }
+
+    /** @var array<string, string> HWK-25-%-Töne der Status-Badges */
+    private const STATUS_TONES = [
+        'Vermisst' => 'bg-[#fbbfd2]!',
+        'In Klärung' => 'bg-[#ffe2c8]!',
+        'Übergabe abgelehnt' => 'bg-[#ffe2c8]!',
+        'Übergabe offen' => 'bg-[#fff0c6]!',
+        'Rückgabe offen' => 'bg-[#fff0c6]!',
+        'Auf Lager' => 'bg-[#cfe3f2]!',
+        'Gemeinschaftsgerät' => 'bg-[#c1cbdb]!',
+        'OK' => 'bg-[#eaf5bf]!',
+        'SN weicht ab' => 'bg-[#fff0c6]!',
+    ];
+
+    /**
+     * Status eines Assets in Anzeigereihenfolge, gemeinsam für Tabelle und Excel-Export.
+     * „OK“ erscheint nur, wenn kein Problem und kein offener Vorgang vorliegt, damit Status und
+     * Primäraktion der Zeile übereinstimmen.
+     *
+     * @return list<string>
+     */
+    public function statusLabelsFor(Asset $asset, bool $hasOpenHandover, bool $hasRejectedHandover, bool $hasPendingReturn): array
+    {
+        $labels = [];
+        if ($asset->is_missing) {
+            $labels[] = 'Vermisst';
+        }
+        if ($asset->is_clarification) {
+            $labels[] = 'In Klärung';
+        }
+        if ($hasRejectedHandover) {
+            $labels[] = 'Übergabe abgelehnt';
+        }
+        if ($hasOpenHandover) {
+            $labels[] = 'Übergabe offen';
+        }
+        if ($hasPendingReturn) {
+            $labels[] = 'Rückgabe offen';
+        }
+        if ($asset->is_in_stock) {
+            $labels[] = 'Auf Lager';
+        } elseif ($asset->user_id === null) {
+            $labels[] = 'Gemeinschaftsgerät';
+        } elseif ($labels === []) {
+            $labels[] = 'OK';
+        }
+        if ($asset->configmgrSerialMismatches()) {
+            $labels[] = 'SN weicht ab';
+        }
+
+        return $labels;
+    }
+
+    public function statusTone(string $label): string
+    {
+        return self::STATUS_TONES[$label];
     }
 
     public function getExportFilename(string $mode): string
@@ -768,6 +831,28 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
             ->all();
 
         return $this->bulkEligibleIds($matchingIds);
+    }
+
+    /**
+     * Anzahl für „Alle N auswählbaren Treffer auswählen“. Wird erst abgefragt, wenn die ganze Seite
+     * ausgewählt ist, statt bei jedem Rendern alle passenden IDs zu laden.
+     */
+    #[Renderless]
+    public function countMatchingSelectable(): int
+    {
+        return count($this->matchingBulkSelectableAssetIds);
+    }
+
+    /**
+     * Öffnet einen Sammelaktions-Dialog mit frisch berechneter Anzahl betroffener Assets.
+     */
+    public function openBulkModal(string $name): void
+    {
+        if (! in_array($name, ['bulk-return', 'bulk-clarification'], true) || $this->selectedAssetIds === []) {
+            return;
+        }
+
+        Flux::modal($name)->show();
     }
 
     public function selectAllMatching(): void
@@ -935,25 +1020,15 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         $isAdmin = auth()->user()?->can('manage-app-assets') ?? false;
         // flux:badge kennt nur Tailwind-Farben; die HWK-25-%-Töne kommen deshalb als Klassen dazu, Text bleibt in beiden Modi #242930.
         $statusBadge = 'font-semibold text-[#242930]! dark:text-[#242930]!';
-        // Status einer Zeile als Liste [Label, Tonfläche]. Offene Vorgänge ersetzen „OK“, damit Status und Primäraktion übereinstimmen.
-        $statusBadgesFor = function ($asset): array {
-            $badges = [];
-            if ($asset->is_missing) { $badges[] = ['Vermisst', 'bg-[#fbbfd2]!']; }
-            if ($asset->is_clarification) { $badges[] = ['In Klärung', 'bg-[#ffe2c8]!']; }
-            if ($this->rejectedHandoversByAssetId->has($asset->id)) { $badges[] = ['Übergabe abgelehnt', 'bg-[#ffe2c8]!']; }
-            if ($this->openHandoversByAssetId->has($asset->id)) { $badges[] = ['Übergabe offen', 'bg-[#fff0c6]!']; }
-            if ($this->pendingReturnsByAssetId->has($asset->id)) { $badges[] = ['Rückgabe offen', 'bg-[#fff0c6]!']; }
-            if ($asset->is_in_stock) {
-                $badges[] = ['Auf Lager', 'bg-[#cfe3f2]!'];
-            } elseif ($asset->user_id === null) {
-                $badges[] = ['Gemeinschaftsgerät', 'bg-[#c1cbdb]!'];
-            } elseif ($badges === []) {
-                $badges[] = ['OK', 'bg-[#eaf5bf]!'];
-            }
-            if ($asset->configmgrSerialMismatches()) { $badges[] = ['SN weicht ab', 'bg-[#fff0c6]!']; }
-
-            return $badges;
-        };
+        $statusBadgesFor = fn ($asset): array => array_map(
+            fn (string $label): array => [$label, $this->statusTone($label)],
+            $this->statusLabelsFor(
+                $asset,
+                hasOpenHandover: $this->openHandoversByAssetId->has($asset->id),
+                hasRejectedHandover: $this->rejectedHandoversByAssetId->has($asset->id),
+                hasPendingReturn: $this->pendingReturnsByAssetId->has($asset->id),
+            ),
+        );
         // Die Primäraktion folgt der aktiven Ansicht, z. B. „Klärung bearbeiten“ in „In Klärung“.
         $preferredActionKey = ['clarification' => 'clarification', 'missing' => 'missing', 'handover_open' => 'open_handover'][$statusFilter] ?? null;
         // Kurzlabels für die sichtbare Primäraktion; der volle Name steht im aria-label.
@@ -966,7 +1041,15 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         ];
     @endphp
 
-    <section @class(['glass-card hwk-std-surface', 'is-compact' => $compact])>
+    {{-- Auswahl im Browser: liest $wire.selectedAssetIds, damit Auswahländerungen ohne Neurendern sichtbar werden. --}}
+    <section
+        @class(['glass-card hwk-std-surface', 'is-compact' => $compact])
+        x-data="{
+            matchingCount: null,
+            get selected() { return ($wire.selectedAssetIds ?? []).map(String) },
+            isSelected(id) { return this.selected.includes(String(id)) },
+        }"
+    >
         {{-- Ansichten nach Status --}}
         <nav aria-label="Ansichten" class="flex flex-wrap gap-x-5 border-b border-[#d0e3f9] px-4 dark:border-white/10">
             @foreach($this->statusViews as $view)
@@ -986,13 +1069,13 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
 
         {{-- Toolbar oder Leiste für Mehrfachaktionen --}}
         {{-- Auswahlstand für Screenreader, unabhängig davon, welche Leiste sichtbar ist. --}}
-        <p class="sr-only" aria-live="polite">{{ $selectedCount > 0 ? $selectedCount.' ausgewählt' : '' }}</p>
-            <div @class(['flex flex-wrap items-center gap-2 px-4 py-3', 'sm:hidden' => $selectedCount > 0])>
+        <p class="sr-only" aria-live="polite" x-text="selected.length > 0 ? selected.length + ' ausgewählt' : ''">{{ $selectedCount > 0 ? $selectedCount.' ausgewählt' : '' }}</p>
+            <div @class(['flex flex-wrap items-center gap-2 px-4 py-3', 'sm:hidden' => $selectedCount > 0]) x-bind:class="{ 'sm:hidden': selected.length > 0 }">
                 <div class="min-w-64 max-w-md flex-1">
                     <flux:input
                         wire:model.live.debounce.300ms="search"
                         icon="magnifying-glass"
-                        placeholder="Assets durchsuchen …"
+                        placeholder="Name, SN, Besitzer, Standort …"
                         aria-label="Assets durchsuchen"
                         clearable
                     />
@@ -1063,25 +1146,37 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                     </flux:menu>
                 </flux:dropdown>
             </div>
-        @if($selectedCount > 0)
-            <div class="hwk-bulkbar hidden flex-wrap items-center gap-2 px-4 py-3 sm:flex" role="region" aria-label="Mehrfachaktionen">
-                <p class="me-2 font-semibold hwk-num">{{ $selectedCount }} ausgewählt</p>
-                @if($selectPage && $this->assets->hasPages())
-                    @php $matchingCount = count($this->matchingBulkSelectableAssetIds); @endphp
-                    @if($matchingCount > $selectedCount)
-                        <flux:button wire:click="selectAllMatching" variant="ghost" class="hwk-bb-ghost underline">Alle {{ $matchingCount }} auswählbaren Treffer auswählen</flux:button>
-                    @endif
-                @endif
-                <flux:modal.trigger name="bulk-return">
-                    <flux:button icon="arrow-uturn-left" class="hwk-bb-primary">Rückgabe einleiten</flux:button>
-                </flux:modal.trigger>
-                <flux:modal.trigger name="bulk-clarification">
-                    <flux:button icon="question-mark-circle" class="hwk-bb-secondary">In Klärung setzen</flux:button>
-                </flux:modal.trigger>
+            <div
+                class="hwk-bulkbar hidden flex-wrap items-center gap-2 px-4 py-3 sm:flex"
+                role="region"
+                aria-label="Mehrfachaktionen"
+                x-show="selected.length > 0"
+                @if($selectedCount === 0) style="display: none" @endif
+            >
+                <p class="me-2 font-semibold hwk-num"><span x-text="selected.length">{{ $selectedCount }}</span> ausgewählt</p>
+                {{-- Erst wenn die ganze Seite ausgewählt ist, wird die Gesamtzahl über alle Seiten abgefragt. --}}
+                <span
+                    class="contents"
+                    data-has-pages="{{ $this->assets->hasPages() ? '1' : '0' }}"
+                    x-effect="matchingCount = null; if ($wire.selectPage && $el.dataset.hasPages === '1') { $wire.countMatchingSelectable().then((count) => { matchingCount = count }) }"
+                ></span>
+                <flux:button
+                    wire:click="selectAllMatching"
+                    variant="ghost"
+                    class="hwk-bb-ghost underline"
+                    x-show="$wire.selectPage && matchingCount !== null && matchingCount > selected.length"
+                    x-cloak
+                >Alle <span x-text="matchingCount"></span> auswählbaren Treffer auswählen</flux:button>
+                <flux:button wire:click="openBulkModal('bulk-return')" icon="arrow-uturn-left" class="hwk-bb-primary">Rückgabe einleiten</flux:button>
+                <flux:button wire:click="openBulkModal('bulk-clarification')" icon="question-mark-circle" class="hwk-bb-secondary">In Klärung setzen</flux:button>
                 <div class="flex-1"></div>
-                <flux:button wire:click="clearSelection" variant="ghost" class="hwk-bb-ghost">Auswahl aufheben</flux:button>
+                {{-- Erst im Browser leeren, damit die Toolbar wieder sichtbar ist, bevor der Fokus in die Suche springt. --}}
+                <flux:button
+                    x-on:click="$wire.selectedAssetIds = []; $wire.clearSelection(); $nextTick(() => $root.querySelector('input[aria-label=&quot;Assets durchsuchen&quot;]')?.focus())"
+                    variant="ghost"
+                    class="hwk-bb-ghost"
+                >Auswahl aufheben</flux:button>
             </div>
-        @endif
 
         {{-- Aktive Filter --}}
         @if($this->hasActiveFilters())
@@ -1201,7 +1296,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                                 $ownerName = $asset->owner?->name;
                                 $locationValue = AssetLocationDisplayResolver::resolve($asset)['value'];
                             @endphp
-                            <flux:table.row :key="$asset->id" :data-selected="$isSelected ? 'true' : null">
+                            <flux:table.row :key="$asset->id" :data-selected="$isSelected ? 'true' : null" x-bind:data-selected="isSelected({{ (int) $asset->id }}) ? 'true' : null">
                                 {{-- Zeilenkopf: Flux rendert Zellen nur als <td>. Als <th scope="row"> liest ein Screenreader den Gerätenamen bei jeder Zelle der Zeile mit. Klassen entsprechen flux:table.cell sticky. --}}
                                 <th scope="row" data-flux-cell data-sticky class="[:where(&)]:py-3 [:where(&)]:px-3 first:ps-0 text-start text-sm font-normal text-zinc-500 dark:text-zinc-300 z-10 first:sticky first:left-0 first:after:w-8 first:after:absolute first:after:inset-y-0 first:after:right-0 first:after:translate-x-full first:after:pointer-events-none in-data-scrolled-right:first:after:inset-shadow-[8px_0px_8px_-8px_rgba(0,0,0,0.05)] not-in-[tr:first-child]:border-t border-zinc-800/10 dark:border-white/20 whitespace-normal">
                                     <div class="flex items-start gap-3">
@@ -1218,7 +1313,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                                             @endif
                                         </div>
                                         <div class="min-w-0 max-w-64">
-                                            <a href="{{ route('apps.assets.show', [$asset, 'from' => 'liste']) }}" wire:navigate data-primary-link class="line-clamp-2 font-semibold text-[#073070] hover:underline dark:text-white">{{ $asset->display_name }}</a>
+                                            <a href="{{ route('apps.assets.show', [$asset, 'from' => 'liste-standard']) }}" wire:navigate data-primary-link class="line-clamp-2 font-semibold text-[#073070] hover:underline dark:text-white">{{ $asset->display_name }}</a>
                                             <p class="hwk-sub mt-0.5 font-mono text-xs text-slate-600 dark:text-white/70">
                                                 @if(! $this->isColumnVisible('type') && $asset->type)<span class="font-sans">{{ $asset->type->name }}</span> · @endif{{ filled($asset->serial_number) ? $asset->serial_number : 'Keine Seriennummer' }}@if($asset->itexia_id) · {{ $asset->itexia_id }}@endif
                                             </p>
@@ -1256,7 +1351,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                                         <flux:dropdown position="bottom" align="end">
                                             <flux:button size="sm" variant="ghost" icon="ellipsis-horizontal" aria-label="Weitere Aktionen für {{ $asset->display_name }}" />
                                             <flux:menu>
-                                                <flux:menu.item :href="route('apps.assets.show', [$asset, 'from' => 'liste'])" icon="eye">Details ansehen</flux:menu.item>
+                                                <flux:menu.item :href="route('apps.assets.show', [$asset, 'from' => 'liste-standard'])" icon="eye">Details ansehen</flux:menu.item>
                                                 @foreach($secondaryLinks as $action)
                                                     <flux:menu.item :href="$action['href']" :icon="$action['icon']">{{ $action['label'] }}</flux:menu.item>
                                                 @endforeach
@@ -1297,7 +1392,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                         @endphp
                         <li wire:key="m-{{ $asset->id }}" class="relative px-4 py-3 hover:bg-[#cfe3f2] dark:hover:bg-[#456494]">
                             <div class="flex items-start justify-between gap-3">
-                                <a href="{{ route('apps.assets.show', [$asset, 'from' => 'liste']) }}" wire:navigate class="line-clamp-2 font-semibold text-[#073070] after:absolute after:inset-0 dark:text-white">{{ $asset->display_name }}</a>
+                                <a href="{{ route('apps.assets.show', [$asset, 'from' => 'liste-standard']) }}" wire:navigate class="line-clamp-2 font-semibold text-[#073070] after:absolute after:inset-0 dark:text-white">{{ $asset->display_name }}</a>
                                 <span class="hwk-num shrink-0 text-sm text-slate-600 dark:text-white/70">{{ $asset->created_at?->timezone((string) config('app.timezone'))->format('d.m.Y') }}</span>
                             </div>
                             <p class="mt-0.5 font-mono text-xs text-slate-600 dark:text-white/70">@if($asset->type)<span class="font-sans">{{ $asset->type->name }}</span> · @endif{{ filled($asset->serial_number) ? $asset->serial_number : 'Keine Seriennummer' }}</p>
