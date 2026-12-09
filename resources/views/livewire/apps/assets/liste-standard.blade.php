@@ -848,6 +848,11 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         /* Kopfzeile ruhig und deckend: Logo-Blau mit Dunkelblau, dunkel Tiefblau mit Weiß. Deckend, weil sie beim Scrollen fixiert ist. */
         /* In @layer components, weil die globalen Glaskarten-Regeln dort mit !important liegen. */
         @layer components {
+            /* Filter-Chips (flux:badge mit badge.close) in Auswahl-Blau. Das Schließen-X bleibt voll deckend, sonst fällt es unter 3:1. */
+            .hwk-std [data-flux-badge].hwk-chip { background-color: #e5f0fc !important; color: #073070 !important; }
+            .hwk-std [data-flux-badge].hwk-chip [data-flux-badge-close] { color: #073070 !important; opacity: 1 !important; }
+            .dark .hwk-std [data-flux-badge].hwk-chip { background-color: rgb(255 255 255 / 0.1) !important; color: #ffffff !important; }
+            .dark .hwk-std [data-flux-badge].hwk-chip [data-flux-badge-close] { color: #ffffff !important; }
             .hwk-std .glass-card [data-flux-columns],
             .hwk-std .glass-card [data-flux-column] { background-color: #d0e3f9 !important; }
             .dark .hwk-std .glass-card [data-flux-columns],
@@ -897,23 +902,24 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         $hiddenCount = count(array_intersect($hiddenColumns, array_keys($this->toggleableColumns())));
         $filterCount = count($this->activeTypeNames);
         $isAdmin = auth()->user()?->can('manage-app-assets') ?? false;
-        $statusBadge = 'inline-block rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-[#242930]';
+        // flux:badge kennt nur Tailwind-Farben; die HWK-25-%-Töne kommen deshalb als Klassen dazu, Text bleibt in beiden Modi #242930.
+        $statusBadge = 'font-semibold text-[#242930]! dark:text-[#242930]!';
         // Status einer Zeile als Liste [Label, Tonfläche]. Offene Vorgänge ersetzen „OK“, damit Status und Primäraktion übereinstimmen.
         $statusBadgesFor = function ($asset): array {
             $badges = [];
-            if ($asset->is_missing) { $badges[] = ['Vermisst', 'bg-[#fbbfd2]']; }
-            if ($asset->is_clarification) { $badges[] = ['In Klärung', 'bg-[#ffe2c8]']; }
-            if ($this->rejectedHandoversByAssetId->has($asset->id)) { $badges[] = ['Übergabe abgelehnt', 'bg-[#ffe2c8]']; }
-            if ($this->openHandoversByAssetId->has($asset->id)) { $badges[] = ['Übergabe offen', 'bg-[#fff0c6]']; }
-            if ($this->pendingReturnsByAssetId->has($asset->id)) { $badges[] = ['Rückgabe offen', 'bg-[#fff0c6]']; }
+            if ($asset->is_missing) { $badges[] = ['Vermisst', 'bg-[#fbbfd2]!']; }
+            if ($asset->is_clarification) { $badges[] = ['In Klärung', 'bg-[#ffe2c8]!']; }
+            if ($this->rejectedHandoversByAssetId->has($asset->id)) { $badges[] = ['Übergabe abgelehnt', 'bg-[#ffe2c8]!']; }
+            if ($this->openHandoversByAssetId->has($asset->id)) { $badges[] = ['Übergabe offen', 'bg-[#fff0c6]!']; }
+            if ($this->pendingReturnsByAssetId->has($asset->id)) { $badges[] = ['Rückgabe offen', 'bg-[#fff0c6]!']; }
             if ($asset->is_in_stock) {
-                $badges[] = ['Auf Lager', 'bg-[#cfe3f2]'];
+                $badges[] = ['Auf Lager', 'bg-[#cfe3f2]!'];
             } elseif ($asset->user_id === null) {
-                $badges[] = ['Gemeinschaftsgerät', 'bg-[#c1cbdb]'];
+                $badges[] = ['Gemeinschaftsgerät', 'bg-[#c1cbdb]!'];
             } elseif ($badges === []) {
-                $badges[] = ['OK', 'bg-[#eaf5bf]'];
+                $badges[] = ['OK', 'bg-[#eaf5bf]!'];
             }
-            if ($asset->configmgrSerialMismatches()) { $badges[] = ['SN weicht ab', 'bg-[#fff0c6]']; }
+            if ($asset->configmgrSerialMismatches()) { $badges[] = ['SN weicht ab', 'bg-[#fff0c6]!']; }
 
             return $badges;
         };
@@ -1049,22 +1055,16 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
         {{-- Aktive Filter --}}
         @if($this->hasActiveFilters())
             <div class="flex flex-wrap items-center gap-2 px-4 pb-3" role="group" aria-label="Aktive Filter">
-                @if(filled($search))
-                    <button type="button" wire:click="$set('search', '')" class="inline-flex items-center gap-1.5 rounded-full bg-[#e5f0fc] py-1 ps-3 pe-2 text-sm text-[#073070] hover:bg-[#cfe3f2] dark:bg-white/10 dark:text-white dark:hover:bg-white/20" aria-label="Suche „{{ $search }}“ entfernen">
-                        Suche: „{{ $search }}“ <flux:icon.x-mark variant="micro" />
-                    </button>
+                                @if(filled($search))
+                    <flux:badge rounded class="hwk-chip">Suche: „{{ $search }}“ <flux:badge.close wire:click="$set('search', '')" aria-label="Suche „{{ $search }}“ entfernen" /></flux:badge>
                 @endif
                 @if($statusFilter !== '')
-                    <button type="button" wire:click="showStatus('')" class="inline-flex items-center gap-1.5 rounded-full bg-[#e5f0fc] py-1 ps-3 pe-2 text-sm text-[#073070] hover:bg-[#cfe3f2] dark:bg-white/10 dark:text-white dark:hover:bg-white/20" aria-label="Status-Filter entfernen">
-                        Status: {{ $this->statusLabels()[$statusFilter] ?? $statusFilter }} <flux:icon.x-mark variant="micro" />
-                    </button>
+                    <flux:badge rounded class="hwk-chip">Status: {{ $this->statusLabels()[$statusFilter] ?? $statusFilter }} <flux:badge.close wire:click="showStatus('')" aria-label="Status-Filter entfernen" /></flux:badge>
                 @endif
                 @foreach($this->activeTypeNames as $typeId => $typeName)
-                    <button type="button" wire:click="removeType({{ (int) $typeId }})" class="inline-flex items-center gap-1.5 rounded-full bg-[#e5f0fc] py-1 ps-3 pe-2 text-sm text-[#073070] hover:bg-[#cfe3f2] dark:bg-white/10 dark:text-white dark:hover:bg-white/20" aria-label="Typ {{ $typeName }} entfernen">
-                        Typ: {{ $typeName }} <flux:icon.x-mark variant="micro" />
-                    </button>
+                    <flux:badge rounded class="hwk-chip">Typ: {{ $typeName }} <flux:badge.close wire:click="removeType({{ (int) $typeId }})" aria-label="Typ {{ $typeName }} entfernen" /></flux:badge>
                 @endforeach
-                <button type="button" wire:click="resetFilters" class="ms-1 text-sm font-semibold text-[#006de3] hover:underline dark:text-[#66a7ee]">Alle zurücksetzen</button>
+                <flux:button variant="ghost" size="sm" wire:click="resetFilters">Alle zurücksetzen</flux:button>
             </div>
         @endif
 
@@ -1196,7 +1196,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                                 </th>
                                 <flux:table.cell>
                                     <div class="flex flex-wrap gap-1">
-                                        @foreach($statusBadgesFor($asset) as [$badgeLabel, $badgeTone])<span class="{{ $statusBadge }} {{ $badgeTone }}">{{ $badgeLabel }}</span>@endforeach
+                                        @foreach($statusBadgesFor($asset) as [$badgeLabel, $badgeTone])<flux:badge size="sm" rounded class="{{ $statusBadge }} {{ $badgeTone }}">{{ $badgeLabel }}</flux:badge>@endforeach
                                     </div>
                                 </flux:table.cell>
                                 @if($this->isColumnVisible('type'))
@@ -1272,7 +1272,7 @@ new #[Layout('components.layouts.app')] #[Title('Alle Assets (Tabellenstandard)'
                             <p class="mt-0.5 font-mono text-xs text-slate-600 dark:text-white/70">@if($asset->type)<span class="font-sans">{{ $asset->type->name }}</span> · @endif{{ filled($asset->serial_number) ? $asset->serial_number : 'Keine Seriennummer' }}</p>
                             <p class="mt-1 line-clamp-1 text-sm text-slate-700 dark:text-white/85">{{ filled($ownerName) ? $ownerName : 'Kein Besitzer' }}@if(filled($locationValue)) · {{ $locationValue }}@endif</p>
                             <div class="mt-2 flex flex-wrap gap-1">
-                                @foreach($statusBadgesFor($asset) as [$badgeLabel, $badgeTone])<span class="{{ $statusBadge }} {{ $badgeTone }}">{{ $badgeLabel }}</span>@endforeach
+                                @foreach($statusBadgesFor($asset) as [$badgeLabel, $badgeTone])<flux:badge size="sm" rounded class="{{ $statusBadge }} {{ $badgeTone }}">{{ $badgeLabel }}</flux:badge>@endforeach
                             </div>
                             @if($mobileResolveActions !== [])
                                 {{-- Über dem Eintrags-Link, damit die Prüf-Links eigene Ziele bleiben. Die übrigen Aktionen liegen auf der Detailseite. --}}
