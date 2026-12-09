@@ -31,6 +31,10 @@ Route::middleware(['web', 'auth', 'can:see-app-assets'])->group(function () {
         ->middleware('can:manage-app-assets')
         ->name('apps.assets.liste');
 
+    Route::livewire('apps/assets/liste-standard', 'intranet-app-assets::apps.assets.liste-standard')
+        ->middleware('can:manage-app-assets')
+        ->name('apps.assets.liste-standard');
+
     Route::livewire('apps/assets/mobilgeraete', 'intranet-app-assets::apps.assets.mobilgeraete')
         ->middleware('can:manage-app-assets')
         ->name('apps.assets.mobilgeraete');

@@ -39,14 +39,15 @@ class AdminBulkWorkflowReview extends Component
             return route('apps.assets.admin.index');
         }
 
-        return match ($this->workflow['flow']) {
+        return BulkAdminWorkflowSession::returnUrl($this->workflow, match ($this->workflow['flow']) {
             BulkAdminWorkflowSession::FLOW_RETURN_COMPLETE => route('apps.assets.admin.returns.pending'),
             BulkAdminWorkflowSession::FLOW_CLARIFICATION => route('apps.assets.admin.clarifications'),
             BulkAdminWorkflowSession::FLOW_OPEN_HANDOVER => route('apps.assets.admin.handovers', ['filter' => 'open']),
             BulkAdminWorkflowSession::FLOW_REJECTED_HANDOVER => route('apps.assets.admin.handovers', ['filter' => 'rejected']),
-            BulkAdminWorkflowSession::FLOW_RETURN_INITIATE => route('apps.assets.liste'),
+            BulkAdminWorkflowSession::FLOW_RETURN_INITIATE,
+            BulkAdminWorkflowSession::FLOW_MARK_CLARIFICATION => route('apps.assets.liste'),
             default => route('apps.assets.admin.index'),
-        };
+        });
     }
 
     public function flowHeading(): string
@@ -61,6 +62,7 @@ class AdminBulkWorkflowReview extends Component
             BulkAdminWorkflowSession::FLOW_OPEN_HANDOVER => 'Offene Übergaben auflösen',
             BulkAdminWorkflowSession::FLOW_REJECTED_HANDOVER => 'Abgelehnte Übergaben auflösen',
             BulkAdminWorkflowSession::FLOW_RETURN_INITIATE => 'Rückgabe einleiten',
+            BulkAdminWorkflowSession::FLOW_MARK_CLARIFICATION => 'In Klärung setzen',
             default => 'Mehrfachaktion',
         };
     }
@@ -80,6 +82,7 @@ class AdminBulkWorkflowReview extends Component
             BulkAdminWorkflowSession::FLOW_OPEN_HANDOVER => $this->labelOpenHandoverResolution($resolution),
             BulkAdminWorkflowSession::FLOW_REJECTED_HANDOVER => $this->labelRejectedHandoverResolution($resolution),
             BulkAdminWorkflowSession::FLOW_RETURN_INITIATE => 'Rückgabe für ausgewählte Assets einleiten',
+            BulkAdminWorkflowSession::FLOW_MARK_CLARIFICATION => 'Ausgewählte Assets als „In Klärung“ markieren',
             default => $resolution,
         };
     }
@@ -99,6 +102,13 @@ class AdminBulkWorkflowReview extends Component
 
         if ($flow === BulkAdminWorkflowSession::FLOW_RETURN_INITIATE) {
             $lines[] = 'Grund / Notiz: '.trim((string) ($p['bulk_reason'] ?? ''));
+
+            return $lines;
+        }
+
+        if ($flow === BulkAdminWorkflowSession::FLOW_MARK_CLARIFICATION) {
+            $note = trim((string) ($p['bulk_reason'] ?? ''));
+            $lines[] = 'Notiz: '.($note !== '' ? $note : 'keine');
 
             return $lines;
         }
@@ -170,7 +180,8 @@ class AdminBulkWorkflowReview extends Component
             BulkAdminWorkflowSession::FLOW_CLARIFICATION => $this->previewClarificationRows(),
             BulkAdminWorkflowSession::FLOW_OPEN_HANDOVER => $this->previewOpenHandoverRows(),
             BulkAdminWorkflowSession::FLOW_REJECTED_HANDOVER => $this->previewRejectedHandoverRows(),
-            BulkAdminWorkflowSession::FLOW_RETURN_INITIATE => $this->previewReturnInitiateRows(),
+            BulkAdminWorkflowSession::FLOW_RETURN_INITIATE,
+            BulkAdminWorkflowSession::FLOW_MARK_CLARIFICATION => $this->previewAssetRows(),
             default => [],
         };
     }
@@ -346,7 +357,7 @@ class AdminBulkWorkflowReview extends Component
     /**
      * @return list<array{primary: string, secondary: string}>
      */
-    private function previewReturnInitiateRows(): array
+    private function previewAssetRows(): array
     {
         $ids = $this->workflow['ids'];
         $assets = Asset::query()

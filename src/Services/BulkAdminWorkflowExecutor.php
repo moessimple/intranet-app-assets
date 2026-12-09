@@ -25,6 +25,7 @@ class BulkAdminWorkflowExecutor
             BulkAdminWorkflowSession::FLOW_OPEN_HANDOVER => $this->executeOpenHandover($session),
             BulkAdminWorkflowSession::FLOW_REJECTED_HANDOVER => $this->executeRejectedHandover($session),
             BulkAdminWorkflowSession::FLOW_RETURN_INITIATE => $this->executeReturnInitiate($session),
+            BulkAdminWorkflowSession::FLOW_MARK_CLARIFICATION => $this->executeMarkClarification($session),
             default => throw new \InvalidArgumentException('Unbekannter Mehrfachaktions-Typ.'),
         };
     }
@@ -74,6 +75,45 @@ class BulkAdminWorkflowExecutor
                     $reason,
                     $effectiveResolution === AssetReturnAdminCompletionService::ResolutionSetLocation ? $markInStock : true,
                 );
+                $processed++;
+            } catch (\InvalidArgumentException) {
+                $failed++;
+            }
+        }
+
+        return ['processed' => $processed, 'failed' => $failed];
+    }
+
+    /**
+     * Setzt die Assets in Klärung. Bereits geklärte oder gelöschte Assets zählen als nicht verarbeitet.
+     *
+     * @param  array{admin_user_id: int, ids: list<int>, payload: array<string, mixed>}  $session
+     * @return array{processed: int, failed: int}
+     */
+    private function executeMarkClarification(array $session): array
+    {
+        $adminId = $session['admin_user_id'];
+        $note = trim((string) ($session['payload']['bulk_reason'] ?? ''));
+        $service = app(AssetAdminMarkClarificationService::class);
+        $processed = 0;
+        $failed = 0;
+
+        $assets = Asset::query()
+            ->whereIn('id', $session['ids'])
+            ->where('is_clarification', false)
+            ->get()
+            ->keyBy('id');
+
+        foreach ($session['ids'] as $id) {
+            $asset = $assets->get($id);
+            if ($asset === null) {
+                $failed++;
+
+                continue;
+            }
+
+            try {
+                $service->mark($asset, $adminId, $note !== '' ? $note : null);
                 $processed++;
             } catch (\InvalidArgumentException) {
                 $failed++;

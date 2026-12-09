@@ -28,7 +28,7 @@ class AdminBulkWorkflowCommit extends Component
 
         BulkAdminWorkflowSession::forget();
 
-        $redirectUrl = $this->redirectUrlForFlow($workflow['flow']);
+        $redirectUrl = BulkAdminWorkflowSession::returnUrl($workflow, $this->redirectUrlForFlow($workflow['flow']));
 
         try {
             $result = app(BulkAdminWorkflowExecutor::class)->execute($workflow);
@@ -46,7 +46,7 @@ class AdminBulkWorkflowCommit extends Component
         }
 
         if ($result['processed'] > 0) {
-            BulkAdminWorkflowSession::forgetSelectionAfterBulkSuccess($workflow['flow']);
+            BulkAdminWorkflowSession::forgetSelectionAfterBulkSuccess($workflow['flow'], $workflow['payload']);
         }
 
         session()->flash(
@@ -75,7 +75,8 @@ class AdminBulkWorkflowCommit extends Component
             BulkAdminWorkflowSession::FLOW_CLARIFICATION => route('apps.assets.admin.clarifications'),
             BulkAdminWorkflowSession::FLOW_OPEN_HANDOVER => route('apps.assets.admin.handovers', ['filter' => 'open']),
             BulkAdminWorkflowSession::FLOW_REJECTED_HANDOVER => route('apps.assets.admin.handovers', ['filter' => 'rejected']),
-            BulkAdminWorkflowSession::FLOW_RETURN_INITIATE => route('apps.assets.liste'),
+            BulkAdminWorkflowSession::FLOW_RETURN_INITIATE,
+            BulkAdminWorkflowSession::FLOW_MARK_CLARIFICATION => route('apps.assets.liste'),
             default => route('apps.assets.admin.index'),
         };
     }

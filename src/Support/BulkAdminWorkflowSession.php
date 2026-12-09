@@ -2,6 +2,8 @@
 
 namespace Hwkdo\IntranetAppAssets\Support;
 
+use Illuminate\Support\Facades\Route;
+
 final class BulkAdminWorkflowSession
 {
     public const SESSION_KEY = 'intranet_app_assets.bulk_admin_workflow';
@@ -15,6 +17,8 @@ final class BulkAdminWorkflowSession
     public const FLOW_REJECTED_HANDOVER = 'rejected_handover';
 
     public const FLOW_RETURN_INITIATE = 'return_initiate';
+
+    public const FLOW_MARK_CLARIFICATION = 'mark_clarification';
 
     /**
      * @param  list<int>  $ids
@@ -68,10 +72,35 @@ final class BulkAdminWorkflowSession
     }
 
     /**
-     * Leert die persistente Mehrfachauswahl der jeweiligen Übersicht nach erfolgreicher Bulk-Ausführung.
+     * Rücksprungziel nach Prüfung und Ausführung. Eine Liste kann im Payload `return_route`
+     * eine eigene Assets-Route mitgeben; sonst gilt das feste Ziel des Flows.
+     *
+     * @param  array{payload: array<string, mixed>}  $workflow
      */
-    public static function forgetSelectionAfterBulkSuccess(string $flow): void
+    public static function returnUrl(array $workflow, string $fallback): string
     {
+        $route = $workflow['payload']['return_route'] ?? null;
+
+        if (is_string($route) && str_starts_with($route, 'apps.assets.') && Route::has($route)) {
+            return route($route);
+        }
+
+        return $fallback;
+    }
+
+    /**
+     * Leert die persistente Mehrfachauswahl der jeweiligen Übersicht nach erfolgreicher Bulk-Ausführung.
+     * Eine Liste mit eigenem Auswahl-Schlüssel gibt ihn im Payload als `selection_session_key` mit.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public static function forgetSelectionAfterBulkSuccess(string $flow, array $payload = []): void
+    {
+        $customKey = $payload['selection_session_key'] ?? null;
+        if (is_string($customKey) && str_starts_with($customKey, 'intranet_app_assets.bulk.')) {
+            session()->forget($customKey);
+        }
+
         $key = match ($flow) {
             self::FLOW_RETURN_COMPLETE => 'intranet_app_assets.bulk.pending_returns.selection',
             self::FLOW_CLARIFICATION => 'intranet_app_assets.bulk.clarifications.selection',
